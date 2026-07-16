@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>スター スキーマ ER ダイアグラム</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-white min-h-screen flex flex-col p-4">
+<h1 class="text-2xl font-bold mb-1">スター スキーマ ER ダイアグラム</h1>
+<p class="text-gray-400 text-sm mb-3">ファクトテーブルとディメンションを登録してスキーマを可視化</p>
+
+<div class="flex flex-col lg:flex-row gap-4">
+  <!-- Controls -->
+  <div class="w-full lg:w-80 flex-shrink-0">
+    <div class="bg-gray-800 rounded-xl p-4 mb-3">
+      <h2 class="font-bold text-yellow-400 mb-2">ファクトテーブル</h2>
+      <input id="factName" class="w-full bg-gray-700 px-3 py-2 rounded mb-2 text-sm" placeholder="テーブル名 (例: sales_fact)" aria-label="ファクトテーブル名">
+      <div id="factCols" class="space-y-1 mb-2"></div>
+      <div class="flex gap-2">
+        <input id="factColInput" class="flex-1 bg-gray-700 px-2 py-1 rounded text-sm" placeholder="カラム名" aria-label="ファクトカラム入力">
+        <button id="addFactCol" class="bg-yellow-700 hover:bg-yellow-600 px-3 py-1 rounded text-sm" aria-label="カラム追加">+</button>
+      </div>
+    </div>
+
+    <div class="bg-gray-800 rounded-xl p-4 mb-3">
+      <h2 class="font-bold text-blue-400 mb-2">ディメンションテーブル追加</h2>
+      <input id="dimName" class="w-full bg-gray-700 px-3 py-2 rounded mb-2 text-sm" placeholder="テーブル名 (例: date_dim)" aria-label="ディメンションテーブル名">
+      <div id="dimCols" class="space-y-1 mb-2"></div>
+      <div class="flex gap-2 mb-2">
+        <input id="dimColInput" class="flex-1 bg-gray-700 px-2 py-1 rounded text-sm" placeholder="カラム名" aria-label="ディメンションカラム入力">
+        <button id="addDimCol" class="bg-blue-700 hover:bg-blue-600 px-3 py-1 rounded text-sm" aria-label="カラム追加">+</button>
+      </div>
+      <button id="addDimBtn" class="bg-blue-600 hover:bg-blue-500 w-full py-2 rounded text-sm" aria-label="ディメンション追加">+ ディメンション追加</button>
+    </div>
+
+    <div class="flex gap-2">
+      <button id="saveBtn" class="bg-green-700 hover:bg-green-600 flex-1 py-2 rounded text-sm" aria-label="保存">💾 保存</button>
+      <button id="resetBtn" class="bg-gray-700 hover:bg-gray-600 flex-1 py-2 rounded text-sm" aria-label="リセット">リセット</button>
+    </div>
+  </div>
+
+  <!-- Canvas -->
+  <div class="flex-1">
+    <canvas id="canvas" class="bg-gray-900 rounded-xl w-full" style="height:500px" role="img" aria-label="ERダイアグラム"></canvas>
+    <div id="dimList" class="mt-2 flex flex-wrap gap-2"></div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+let schema = {
+  fact: { name: 'sales_fact', cols: ['sale_id', 'date_id', 'product_id', 'customer_id', 'amount', 'quantity'] },
+  dims: [
+    { name: 'date_dim', cols: ['date_id', 'date', 'month', 'quarter', 'year'] },
+    { name: 'product_dim', cols: ['product_id', 'product_name', 'category', 'price'] },
+    { name: 'customer_dim', cols: ['customer_id', 'customer_name', 'region', 'segment'] },
+  ]
+};
+
+let factCols = [...schema.fact.cols];
+let dimCols = [];
+
+function renderColList(containerId, cols, onDelete) {
+  const el = document.getElementById(containerId);
+  el.innerHTML = cols.map((c, i) => `<div class="flex justify-between items-center bg-gray-700 px-2 py-0.5 rounded text-xs">
+    <span class="font-mono">${c}</span>
+    <button onclick="(${onDelete})(${i})" class="text-red-400 hover:text-red-200 ml-2" aria-label="${c}削除">×</button>
+  </div>`).join('');
+}
+
+function refreshFactCols() {
+  renderColList('factCols', factCols, (i) => { factCols.splice(i, 1); refreshFactCols(); draw(); });
+}
+function refreshDimCols() {
+  renderColList('dimCols', dimCols, (i) => { dimCols.splice(i, 1); refreshDimCols(); });
+}
+
+document.getElementById('addFactCol').addEventListener('click', () => {
+  const v = document.getElementById('factColInput').value.trim();
+  if (v) { factCols.push(v); document.getElementById('factColInput').value = ''; refreshFactCols(); draw(); }
+});
+document.getElementById('addDimCol').addEventListener('click', () => {
+  const v = document.getElementById('dimColInput').value.trim();
+  if (v) { dimCols.push(v); document.getElementById('dimColInput').value = ''; refreshDimCols(); }
+});
+document.getElementById('factName').addEventListener('input', () => { schema.fact.name = document.getElementById('factName').value; draw(); });
+
+document.getElementById('addDimBtn').addEventListener('click', () => {
+  const name = document.getElementById('dimName').value.trim();
+  if (!name) return;
+  schema.dims.push({ name, cols: [...dimCols] });
+  schema.fact = { name: document.getElementById('factName').value || schema.fact.name, cols: [...factCols] };
+  document.getElementById('dimName').value = '';
+  dimCols = [];
+  refreshDimCols();
+  draw();
+  renderDimList();
+});
+
+document.getElementById('saveBtn').addEventListener('click', () => {
+  schema.fact.name = document.getElementById('factName').value || schema.fact.name;
+  schema.fact.cols = [...factCols];
+  localStorage.setItem('erSchema', JSON.stringify(schema));
+  alert('保存しました！');
+});
+
+document.getElementById('resetBtn').addEventListener('click', () => {
+  schema = { fact: { name: 'sales_fact', cols: ['sale_id','date_id','product_id','amount'] }, dims: [] };
+  factCols = [...schema.fact.cols];
+  document.getElementById('factName').value = schema.fact.name;
+  refreshFactCols();
+  renderDimList();
+  draw();
+});
+
+function renderDimList() {
+  document.getElementById('dimList').innerHTML = schema.dims.map((d, i) =>
+    `<div class="flex items-center gap-1 bg-gray-800 px-2 py-1 rounded text-xs">
+      <span class="text-blue-300">${d.name}</span>
+      <button onclick="schema.dims.splice(${i},1);renderDimList();draw()" class="text-red-400 hover:text-red-200 ml-1" aria-label="${d.name}削除">×</button>
+    </div>`
+  ).join('');
+}
+
+function drawTable(x, y, name, cols, isFactTable) {
+  const W = 140, ROW_H = 20, HEAD_H = 28;
+  const H = HEAD_H + cols.length * ROW_H;
+
+  ctx.fillStyle = isFactTable ? '#1e3a5f' : '#1e2a3a';
+  ctx.strokeStyle = isFactTable ? '#3b82f6' : '#64748b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(x, y, W, H, 6);
+  ctx.fill(); ctx.stroke();
+
+  ctx.fillStyle = isFactTable ? '#3b82f6' : '#475569';
+  ctx.beginPath();
+  ctx.roundRect(x, y, W, HEAD_H, [6,6,0,0]);
+  ctx.fill();
+
+  ctx.fillStyle = 'white';
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(name, x + W/2, y + 18);
+
+  ctx.font = '10px monospace';
+  ctx.textAlign = 'left';
+  cols.forEach((c, i) => {
+    const cy = y + HEAD_H + i * ROW_H;
+    if (i % 2 === 0) { ctx.fillStyle = 'rgba(255,255,255,0.03)'; ctx.fillRect(x, cy, W, ROW_H); }
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(c, x + 8, cy + 14);
+  });
+  return { x, y, w: W, h: H };
+}
+
+function draw() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const cx = W / 2, cy = H / 2;
+  const factW = 140;
+  const factH = 28 + schema.fact.cols.length * 20;
+  const fx = cx - factW / 2, fy = cy - factH / 2;
+
+  // Draw dimension connections first
+  const N = schema.dims.length;
+  const radius = Math.min(cx, cy) * 0.68;
+
+  schema.dims.forEach((dim, i) => {
+    const angle = (i / Math.max(N, 1)) * Math.PI * 2 - Math.PI / 2;
+    const dx = cx + Math.cos(angle) * radius;
+    const dy = cy + Math.sin(angle) * radius;
+    const dimH = 28 + dim.cols.length * 20;
+    const tx = dx - 70, ty = dy - dimH / 2;
+
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(dx, dy);
+    ctx.strokeStyle = '#4a6fa5';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4,3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    drawTable(tx, ty, dim.name, dim.cols, false);
+  });
+
+  drawTable(fx, fy, schema.fact.name, schema.fact.cols, true);
+}
+
+function init() {
+  const saved = localStorage.getItem('erSchema');
+  if (saved) { try { schema = JSON.parse(saved); } catch(e) {} }
+  factCols = [...schema.fact.cols];
+  document.getElementById('factName').value = schema.fact.name;
+  refreshFactCols();
+  renderDimList();
+
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    canvas.width = rect.width;
+    canvas.height = 500;
+    draw();
+  }
+  window.addEventListener('resize', resize);
+  resize();
+}
+
+init();
+</script>
+</body>
+</html>
